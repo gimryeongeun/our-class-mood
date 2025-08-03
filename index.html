@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>우리 반 기분 기록 🌦️</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Jua', sans-serif; }
+        .spinner {
+            border: 8px solid #f3f3f3;
+            border-top: 8px solid #3498db;
+            border-radius: 50%;
+            width: 60px;
+            height: 60px;
+            animation: spin 2s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-sky-100 flex items-center justify-center min-h-screen">
+
+    <div id="app-container" class="w-full max-w-md mx-auto bg-white rounded-2xl shadow-lg p-8 text-center">
+        
+        <!-- 로딩 화면 -->
+        <div id="loading-screen">
+            <h1 class="text-3xl font-bold text-gray-800 mb-4">우리 반 기분 기록 🌦️</h1>
+            <div class="spinner mx-auto my-6"></div>
+            <p id="loading-message" class="text-gray-600">앱을 준비하고 있습니다...</p>
+        </div>
+
+        <!-- 이름 선택 화면 -->
+        <div id="name-selection-screen" class="hidden">
+            <h1 class="text-3xl font-bold text-gray-800 mb-4">안녕! 👋</h1>
+            <p class="text-gray-600 mb-6">이름을 선택하고 시작해 주세요.</p>
+            <select id="student-select" class="w-full p-3 border-2 border-gray-300 rounded-lg text-lg focus:outline-none focus:border-sky-500"></select>
+            <button id="start-camera-btn" class="w-full mt-6 bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-4 rounded-lg text-lg transition-transform transform hover:scale-105">
+                이름 선택 완료! 👍
+            </button>
+        </div>
+
+        <!-- 카메라 화면 -->
+        <div id="camera-screen" class="hidden">
+            <p id="camera-message" class="text-xl font-bold text-gray-700 mb-4"></p>
+            <div class="relative w-full aspect-square bg-gray-200 rounded-lg overflow-hidden shadow-inner">
+                <video id="video" class="w-full h-full object-cover" autoplay muted playsinline></video>
+            </div>
+            <button id="capture-btn" class="w-full mt-6 bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-4 rounded-lg text-lg transition-transform transform hover:scale-105">
+                📸 찰칵! 사진 찍기
+            </button>
+            <button id="back-to-name-btn" class="w-full mt-3 bg-gray-400 hover:bg-gray-500 text-white font-bold py-2 px-4 rounded-lg">
+                이름 다시 선택하기
+            </button>
+        </div>
+
+        <!-- 확인 화면 -->
+        <div id="confirmation-screen" class="hidden">
+            <!-- 내용이 JS로 채워짐 -->
+        </div>
+
+    </div>
+
+    <script>
+        // --- [중요] 선생님 설정 ---
+        // 2단계에서 만든 구글 앱스 스크립트의 웹앱 URL을 여기에 붙여넣으세요.
+        const GOOGLE_APP_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwMGkstJpoL-SJowG1H7JLShEUsKUpA4AQh7G5AqNzxgix1X9nt8hTY7ZxSponfiLFXjA/exec';
+        // -----------------------
+
+        const video = document.getElementById('video');
+        const loadingScreen = document.getElementById('loading-screen');
+        const loadingMessage = document.getElementById('loading-message');
+        const nameSelectionScreen = document.getElementById('name-selection-screen');
+        const cameraScreen = document.getElementById('camera-screen');
+        const confirmationScreen = document.getElementById('confirmation-screen');
+        const studentSelect = document.getElementById('student-select');
+        const startCameraBtn = document.getElementById('start-camera-btn');
+        const captureBtn = document.getElementById('capture-btn');
+        const backToNameBtn = document.getElementById('back-to-name-btn');
+        
+        let currentStream;
+
+        // AI 모델 로딩
+        async function loadModels() {
+            try {
+                const MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights';
+                
+                loadingMessage.textContent = '얼굴 인식 AI 모델을 준비하고 있어요...';
+                await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+                
+                loadingMessage.textContent = '표정 분석 AI 모델을 준비하고 있어요...';
+                await faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL);
+
+            } catch (error) {
+                loadingMessage.innerHTML = `
+                    <p class="text-red-500 font-bold">⚠️ AI 모델 로딩 실패!</p>
+                    <p class="text-sm mt-2">AI 모델을 불러오는 데 문제가 발생했습니다.</p>
+                    <ul class="text-left text-sm mt-2 list-disc list-inside bg-gray-100 p-3 rounded-lg">
+                        <li>인터넷 연결을 확인하고 페이지를 새로고침 해보세요.</li>
+                        <li>문제가 계속되면 관리자에게 문의해주세요.</li>
+                    </ul>
+                `;
+                throw new Error("AI 모델 로딩 실패");
+            }
+        }
+
+        // 구글 시트에서 학생 명단 불러오기
+        async function fetchStudentList() {
+            loadingMessage.textContent = '학생 명단을 불러오는 중입니다...';
+            if (GOOGLE_APP_SCRIPT_URL === '여기에_구글_앱스_스크립트_URL을_붙여넣으세요') {
+                loadingMessage.innerHTML = `
+                    <p class="text-red-500 font-bold">⚠️ 설정이 필요합니다!</p>
+                    <p class="text-sm mt-2">선생님께서 먼저 HTML 파일의<br>GOOGLE_APP_SCRIPT_URL을 설정해주셔야 합니다.</p>
+                `;
+                return;
+            }
+            try {
+                const response = await fetch(GOOGLE_APP_SCRIPT_URL);
+                const data = await response.json();
+                if (data.success && data.students.length > 0) {
+                    studentSelect.innerHTML = '<option value="">-- 자기 이름을 고르세요 --</option>';
+                    data.students.forEach(name => {
+                        const option = document.createElement('option');
+                        option.value = name;
+                        option.textContent = name;
+                        studentSelect.appendChild(option);
+                    });
+                    showScreen('name-selection-screen');
+                } else {
+                    loadingMessage.innerHTML = `
+                        <p class="text-red-500 font-bold">⚠️ 오류!</p>
+                        <p class="text-sm mt-2">구글 시트에서 학생 명단을 불러오지 못했습니다.<br>시트 A열에 이름이 있는지 확인해주세요.</p>
+                    `;
+                }
+            } catch (error) {
+                loadingMessage.innerHTML = `
+                    <p class="text-red-500 font-bold">⚠️ 연결 오류가 발생했습니다!</p>
+                    <p class="text-sm mt-2">아래 사항을 확인해 주세요:</p>
+                    <ul class="text-left text-sm mt-2 list-disc list-inside bg-gray-100 p-3 rounded-lg">
+                        <li>구글 앱스 스크립트 배포 시 '액세스 권한'을 <strong class="text-blue-600">'모든 사용자'</strong>로 설정했나요?</li>
+                        <li>이 HTML 파일에 구글 스크립트 URL을 정확히 입력했나요?</li>
+                        <li>인터넷이 연결되어 있나요?</li>
+                    </ul>
+                `;
+            }
+        }
+
+        // 카메라 시작
+        async function startCamera() {
+            try {
+                if (currentStream) {
+                    currentStream.getTracks().forEach(track => track.stop());
+                }
+                currentStream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = currentStream;
+            } catch (err) {
+                alert('카메라를 열 수 없습니다. 카메라 접근 권한을 허용해주세요.');
+            }
+        }
+
+        // 화면 전환 함수
+        function showScreen(screenId) {
+            ['loading-screen', 'name-selection-screen', 'camera-screen', 'confirmation-screen'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+            document.getElementById(screenId).classList.remove('hidden');
+        }
+
+        // 이벤트 리스너 설정
+        startCameraBtn.addEventListener('click', () => {
+            if (studentSelect.value) {
+                document.getElementById('camera-message').textContent = `${studentSelect.value}님, 안녕하세요! �`;
+                showScreen('camera-screen');
+                startCamera();
+            } else {
+                alert('이름을 먼저 선택해주세요!');
+            }
+        });
+
+        backToNameBtn.addEventListener('click', () => {
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+            showScreen('name-selection-screen');
+        });
+
+        captureBtn.addEventListener('click', async () => {
+            captureBtn.disabled = true;
+            captureBtn.textContent = '분석 중... 🤔';
+
+            const detections = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceExpressions();
+            
+            let predictedEmotion = '알 수 없음';
+            if (detections) {
+                const expressions = detections.expressions;
+                predictedEmotion = Object.keys(expressions).reduce((a, b) => expressions[a] > expressions[b] ? a : b);
+            }
+            
+            const emotionMap = {
+                happy: '즐거움', sad: '슬픔', angry: '화남',
+                surprised: '놀람', fearful: '불안', neutral: '편안함', disgusted: '화남'
+            };
+            const predictedEmotionKr = emotionMap[predictedEmotion] || '알 수 없음';
+
+            showConfirmationUI(predictedEmotionKr);
+            captureBtn.disabled = false;
+            captureBtn.textContent = '📸 찰칵! 사진 찍기';
+        });
+
+        // 확인 UI 표시
+        function showConfirmationUI(predictedEmotion) {
+            showScreen('confirmation-screen');
+            confirmationScreen.innerHTML = `
+                <h2 class="text-2xl font-bold text-gray-800 mb-4">🤖 AI는 '${predictedEmotion}' 같아요!</h2>
+                <p class="text-gray-600 mb-6">지금 기분이 맞나요?</p>
+                <div class="space-y-3">
+                    <button id="yes-btn" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-3 rounded-lg text-lg">네, 맞아요! ✅</button>
+                    <button id="no-btn" class="w-full bg-red-500 hover:bg-red-600 text-white font-bold py-3 rounded-lg text-lg">아니요, 달라요. 🤔</button>
+                </div>
+            `;
+
+            document.getElementById('yes-btn').addEventListener('click', () => {
+                const emotionMapKr = {'즐거움':'😊 기쁨', '슬픔':'😢 슬픔', '화남':'😠 화남', '놀람':'🥳 신남', '불안':'😟 불안', '편안함':'😌 편안함'};
+                submitEmotion(emotionMapKr[predictedEmotion] || '😊 기쁨');
+            });
+
+            document.getElementById('no-btn').addEventListener('click', () => {
+                showEmotionSelectionUI(predictedEmotion);
+            });
+        }
+
+        // 감정 직접 선택 UI
+        function showEmotionSelectionUI(predictedEmotion) {
+            const emotions = ['😊 기쁨', '😢 슬픔', '😠 화남', '😟 불안', '🥳 신남', '😌 편안함'];
+            let emotionButtons = '';
+            emotions.forEach(e => {
+                emotionButtons += `<button class="emotion-btn w-full bg-sky-200 hover:bg-sky-300 text-gray-800 font-bold py-3 rounded-lg text-lg" data-emotion="${e}">${e}</button>`;
+            });
+
+            confirmationScreen.innerHTML = `
+                <h2 class="text-2xl font-bold text-gray-800 mb-4">진짜 기분을 골라주세요!</h2>
+                <div class="space-y-3">${emotionButtons}</div>
+                <p class="my-4 text-gray-500">또는</p>
+                <input id="custom-emotion-input" type="text" placeholder="직접 입력하기 (예: 설레요)" class="w-full p-3 border-2 border-gray-300 rounded-lg text-lg focus:outline-none focus:border-sky-500">
+                <button id="submit-final-btn" class="w-full mt-6 bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 rounded-lg text-lg transition-colors" disabled>이걸로 제출할래요! 🚀</button>
+            `;
+            
+            let selectedEmotion = '';
+            const customInput = document.getElementById('custom-emotion-input');
+            const submitFinalBtn = document.getElementById('submit-final-btn');
+            const emotionBtns = document.querySelectorAll('.emotion-btn');
+
+            function enableSubmitButton() {
+                submitFinalBtn.disabled = false;
+                submitFinalBtn.classList.remove('bg-gray-400');
+            }
+
+            emotionBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    emotionBtns.forEach(b => b.classList.replace('bg-blue-500', 'bg-sky-200'));
+                    btn.classList.replace('bg-sky-200', 'bg-blue-500');
+                    selectedEmotion = btn.dataset.emotion;
+                    customInput.value = ''; // 직접 입력 칸 비우기
+                    enableSubmitButton();
+                });
+            });
+
+            customInput.addEventListener('input', () => {
+                if (customInput.value.trim() !== '') {
+                    emotionBtns.forEach(b => b.classList.replace('bg-blue-500', 'bg-sky-200'));
+                    selectedEmotion = ''; // 버튼 선택 해제
+                    enableSubmitButton();
+                }
+            });
+
+            submitFinalBtn.addEventListener('click', () => {
+                const finalEmotion = customInput.value.trim() || selectedEmotion;
+                if(finalEmotion) submitEmotion(finalEmotion);
+            });
+        }
+        
+        // 구글 시트에 데이터 제출
+        async function submitEmotion(emotion) {
+            confirmationScreen.innerHTML = `
+                <div class="spinner mx-auto my-6"></div>
+                <p class="text-gray-600">결과를 기록하고 있어요...</p>
+            `;
+            
+            const data = {
+                studentName: studentSelect.value,
+                emotion: emotion
+            };
+
+            try {
+                const response = await fetch(GOOGLE_APP_SCRIPT_URL, {
+                    method: 'POST',
+                    redirect: 'follow',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(data)
+                });
+
+                const result = await response.json();
+
+                if(result.success) {
+                    confirmationScreen.innerHTML = `
+                        <h2 class="text-3xl font-bold text-green-500 mb-4">🎉 제출 완료!</h2>
+                        <p class="text-gray-600 mb-6">오늘도 힘찬 하루 보내세요!</p>
+                        <button id="restart-btn" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 rounded-lg text-lg">처음으로 돌아가기</button>
+                    `;
+                } else {
+                    throw new Error(result.message || '알 수 없는 오류가 발생했습니다.');
+                }
+                
+                document.getElementById('restart-btn').addEventListener('click', () => {
+                    showScreen('name-selection-screen');
+                });
+
+            } catch (error) {
+                confirmationScreen.innerHTML = `
+                    <h2 class="text-3xl font-bold text-red-500 mb-4">오류 발생</h2>
+                    <p class="text-gray-600 mb-6">제출에 실패했어요: ${error.message}</p>
+                    <button id="restart-btn" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 rounded-lg text-lg">처음으로 돌아가기</button>
+                `;
+                 document.getElementById('restart-btn').addEventListener('click', () => {
+                    showScreen('name-selection-screen');
+                });
+            }
+        }
+
+        // 앱 시작
+        async function main() {
+            try {
+                await loadModels();
+                await fetchStudentList();
+            } catch (error) {
+                console.error("앱 초기화 실패:", error);
+            }
+        }
+
+        main();
+    </script>
+</body>
+</html>
